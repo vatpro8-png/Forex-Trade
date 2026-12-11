@@ -1,0 +1,73 @@
+//@version=5
+indicator("SF CAPITAL FX — Webhook Signals (Next.js API)", overlay=true, precision=8)
+
+// =============================================================================
+// Emits the JSON contract expected by POST /api/webhooks/tradingview (sf-next):
+// { token, idempotency_key, timestamp, pair, side, tf, entry, sl, tp1, tp2, tp3, is_premium }
+// Alert setup: Condition = this indicator -> "Any alert() function call"
+//              Webhook URL = https://YOUR_DOMAIN/api/webhooks/tradingview
+// =============================================================================
+
+var string G_SEC = "Security"
+webhookToken = input.string("", "Webhook Token (must equal WEBHOOK_SECRET)", group=G_SEC)
+isPremium    = input.bool(true, "Mark signals as PREMIUM", group=G_SEC)
+
+var string G_STRAT = "Strategy"
+emaFastLen = input.int(20, "Fast EMA", minval=1, group=G_STRAT)
+emaSlowLen = input.int(50, "Slow EMA", minval=1, group=G_STRAT)
+atrLen     = input.int(14, "ATR length", minval=1, group=G_STRAT)
+atrMult    = input.float(1.5, "ATR stop multiplier", minval=0.5, step=0.1, group=G_STRAT)
+rr1        = input.float(1.0, "TP1 R:R", minval=0.5, step=0.1, group=G_STRAT)
+rr2        = input.float(2.0, "TP2 R:R", minval=1.0, step=0.1, group=G_STRAT)
+rr3        = input.float(3.5, "TP3 R:R", minval=1.5, step=0.1, group=G_STRAT)
+
+emaFast  = ta.ema(close, emaFastLen)
+emaSlow  = ta.ema(close, emaSlowLen)
+atrVal   = ta.atr(atrLen)
+rsiVal   = ta.rsi(close, 14)
+
+float risk = na(atrVal) ? na : math.max(atrVal * atrMult, syminfo.mintick * 5)
+bool ready = not na(emaFast) and not na(emaSlow) and not na(rsiVal) and not na(risk) and risk > 0
+
+buySignal  = barstate.isconfirmed and ready and ta.crossover(emaFast, emaSlow)  and rsiVal > 50
+sellSignal = barstate.isconfirmed and ready and ta.crossunder(emaFast, emaSlow) and rsiVal < 50
+
+plot(emaFast, "Fast EMA", color=color.new(#10B981, 0), linewidth=2)
+plot(emaSlow, "Slow EMA", color=color.new(#D4AF37, 0), linewidth=2)
+plotshape(buySignal,  "BUY",  location=location.belowbar, color=#10B981, style=shape.triangleup,   size=size.small, text="BUY")
+plotshape(sellSignal, "SELL", location=location.abovebar, color=#DC2626, style=shape.triangledown, size=size.small, text="SELL")
+
+escapeJson(s) =>
+    str.replace_all(str.replace_all(s, "\\", "\\\\"), '"', '\\"')
+
+buildJson(side, entry, sl, tp1, tp2, tp3) =>
+    string pair = escapeJson(str.replace_all(syminfo.ticker, "/", ""))
+    string tf   = escapeJson(timeframe.period)
+    string key  = pair + "_" + tf + "_" + str.tostring(time_close) + "_" + side
+    '{"token":"' + escapeJson(str.trim(webhookToken)) + '"' +
+     ',"idempotency_key":"' + key + '"' +
+     ',"timestamp":' + str.tostring(timenow, "#") +
+     ',"pair":"' + pair + '"' +
+     ',"side":"' + side + '"' +
+     ',"tf":"' + tf + '"' +
+     ',"entry":' + str.tostring(entry, format.mintick) +
+     ',"sl":' + str.tostring(sl, format.mintick) +
+     ',"tp1":' + str.tostring(tp1, format.mintick) +
+     ',"tp2":' + str.tostring(tp2, format.mintick) +
+     ',"tp3":' + str.tostring(tp3, format.mintick) +
+     ',"is_premium":' + (isPremium ? "true" : "false") + '}'
+
+if buySignal and str.trim(webhookToken) != ""
+    float e = close
+    float s = e - risk
+    float r = e - s
+    alert(buildJson("BUY", e, s, e + r * rr1, e + r * rr2, e + r * rr3), alert.freq_once_per_bar_close)
+
+if sellSignal and str.trim(webhookToken) != ""
+    float e = close
+    float s = e + risk
+    float r = s - e
+    alert(buildJson("SELL", e, s, e - r * rr1, e - r * rr2, e - r * rr3), alert.freq_once_per_bar_close)
+
+alertcondition(buySignal,  "SF BUY",  "BUY setup confirmed. Use 'Any alert() function call' for the webhook JSON.")
+alertcondition(sellSignal, "SF SELL", "SELL setup confirmed. Use 'Any alert() function call' for the webhook JSON.")

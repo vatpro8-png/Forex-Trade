@@ -2,6 +2,8 @@
 node_modules/
 dist/
 dist-ssr/
+.next/
+.tmp-test/
 *.local
 
 # Visual Studio & C++ Build Outputs
